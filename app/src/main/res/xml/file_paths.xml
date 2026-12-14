@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Every volume: internal storage, the SD card and USB drives all live under /storage. -->
+    <root-path name="storage" path="/storage" />
+    <cache-path name="cache" path="." />
+</paths>

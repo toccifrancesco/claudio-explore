@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Two folders, the SD one (magenta) behind the internal one (blue): the same tree on two sides. -->
+    <path android:fillColor="#FF8C1775" android:pathData="M38,29h15l4,4h21v8h-40z" />
+    <path android:fillColor="#FFFF2BD6" android:pathData="M40.5,36h35a2.5,2.5 0 0 1 2.5,2.5v22a2.5,2.5 0 0 1 -2.5,2.5h-35a2.5,2.5 0 0 1 -2.5,-2.5v-22a2.5,2.5 0 0 1 2.5,-2.5z" />
+    <path android:fillColor="#FF193A8C" android:pathData="M30,43h15l4,4h21v8h-40z" />
+    <path android:fillColor="#FF2E6BFF" android:pathData="M32.5,50h35a2.5,2.5 0 0 1 2.5,2.5v22a2.5,2.5 0 0 1 -2.5,2.5h-35a2.5,2.5 0 0 1 -2.5,-2.5v-22a2.5,2.5 0 0 1 2.5,-2.5z" />
+</vector>
