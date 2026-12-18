@@ -169,7 +169,7 @@ private fun Main(vm: ExploreViewModel, s: ExploreSettings, onExit: () -> Unit) {
             null -> Unit
             is Prompt.ChooseSide -> SidePanel(p.title, p.volumes, p.onPick) { vm.prompt(null) }
             is Prompt.Review -> ReviewPanel(p.title, p.pre, p.onRun) { vm.prompt(null) }
-            is Prompt.Confirm -> ConfirmPanel(p.title, p.lines, p.action, p.danger, p.onConfirm) { vm.prompt(null) }
+            is Prompt.Confirm -> ConfirmPanel(p.title, p.lines, p.action, p.danger, p.onConfirm, p.dismiss) { vm.prompt(null) }
             is Prompt.Name -> NamePanel(p.title, p.initial, p.onDone, { vm.prompt(null) }, p.note, p.number)
             is Prompt.Info -> InfoPanel(p.item, p.here) { vm.prompt(null) }
             is Prompt.Issues -> IssuesPanel(p.title, p.issues) { vm.prompt(null) }

@@ -278,7 +278,7 @@ fun Chip(text: String, on: Boolean, color: Color, onClick: () -> Unit) {
 // ------------------------------------------------------------ confirm, name, issues
 
 @Composable
-fun ConfirmPanel(title: String, lines: List<String>, action: String, danger: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun ConfirmPanel(title: String, lines: List<String>, action: String, danger: Boolean, onConfirm: () -> Unit, dismiss: String = "cancel", onDismiss: () -> Unit) {
     val accent = if (danger) TeColors.Signal else TeColors.White
     Panel(title, onDismiss, accent) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -287,7 +287,7 @@ fun ConfirmPanel(title: String, lines: List<String>, action: String, danger: Boo
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BigKey(action, accent, onConfirm, Modifier.weight(1f))
-            BigKey("cancel", TeColors.Dim, onDismiss, Modifier.weight(1f), filled = false)
+            BigKey(dismiss, TeColors.Dim, onDismiss, Modifier.weight(1f), filled = false)
         }
     }
 }

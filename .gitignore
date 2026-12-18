@@ -22,3 +22,4 @@ keystore.properties
 
 # Public per-app repos (separate git clones, see scripts/export-*.sh)
 /public/
+__pycache__/

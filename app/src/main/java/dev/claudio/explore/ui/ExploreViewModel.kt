@@ -52,7 +52,7 @@ enum class Screen { BROWSE, SETTINGS, TRASH, RECENT, VAULT, MACRO, MANUAL, TEXT 
 sealed interface Prompt {
     data class ChooseSide(val title: String, val volumes: List<Volume>, val onPick: (Volume) -> Unit) : Prompt
     data class Review(val title: String, val pre: Preflight, val onRun: (Map<String, Choice>) -> Unit) : Prompt
-    data class Confirm(val title: String, val lines: List<String>, val action: String, val danger: Boolean, val onConfirm: () -> Unit) : Prompt
+    data class Confirm(val title: String, val lines: List<String>, val action: String, val danger: Boolean, val dismiss: String = "cancel", val onConfirm: () -> Unit) : Prompt
     data class Name(val title: String, val initial: String, val note: String? = null, val number: Boolean = false, val onDone: (String) -> String?) : Prompt
     /** [here]: the open folder itself, from the toolbar. */
     data class Info(val item: Item, val here: Boolean = false) : Prompt
@@ -465,6 +465,8 @@ class ExploreViewModel(val c: Container) : ViewModel() {
             lines + "" + "Everything in it is on the other side now. The folder there stays.",
             if (dirs.size == 1) "remove it" else "remove them",
             danger = false,
+            // Not "cancel": the move is done either way, this only keeps the empty folder.
+            dismiss = if (dirs.size == 1) "keep it" else "keep them",
         ) {
             _prompt.value = null
             viewModelScope.launch(Dispatchers.IO) {
