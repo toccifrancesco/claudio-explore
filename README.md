@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="96" alt="Explore icon: a blue folder in front of a magenta one"></p>
+<p align="center"><img src="docs/icon.png" width="96" alt="Explore icon: a blue folder in front of a magenta one, filling the icon"></p>
 
 # Explore
 
