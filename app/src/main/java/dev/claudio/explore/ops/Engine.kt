@@ -66,6 +66,7 @@ class Engine(private val env: Env) {
     companion object {
         private const val CHUNK = 1 shl 20
         private const val MARGIN_BYTES = 200L * 1000 * 1000
+        private const val SAVE_MARGIN_BYTES = 5L * 1000 * 1000
         private val partRegex = Regex("""\.explore-\d+-\d+\.part""")
         private val unzipRegex = Regex("""\.explore-\d+-unzip""")
         /** Files up to this size are copied several at a time; bigger ones one by one. */
@@ -648,6 +649,43 @@ class Engine(private val env: Env) {
         }
     }
 
+    /**
+     * Writes [bytes] as the new contents of file [path]. They go to a part file that is synced
+     * and read back, then renamed over the old one in a single step: at every moment the file
+     * is there, whole, old or new. The old version goes to the trash, and undo brings it back.
+     */
+    fun save(path: String, bytes: ByteArray): Outcome {
+        val file = File(path)
+        val dir = file.parentFile ?: return single(OpKind.EDIT, Issue(path, "no folder"))
+        guard(path, confirmed = true)?.let { return single(OpKind.EDIT, it) }
+        val vol = env.volumes.of(path)!!
+        if (env.freeBytes(vol) < bytes.size + file.length() + SAVE_MARGIN_BYTES) return single(OpKind.EDIT, Issue(path, "not enough space on ${vol.label}"))
+        val opId = journal.begin(OpKind.EDIT, null, emptyList(), emptyMap(), "save ${file.name}", env.clock())
+        val part = File(dir, ".explore-$opId-0.part")
+        var kept: TrashRecord? = null
+        return try {
+            journal.setPart(opId, part.path)
+            FileOutputStream(part).use { it.write(bytes); it.flush(); it.fd.sync() }
+            if (!part.readBytes().contentEquals(bytes)) throw IOException("the written file doesn't match")
+            if (file.isFile) kept = env.trash.keepCopy(path)
+            env.hooks.at(Point.BEFORE_RENAME_PART, path)
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            // On the CMF phone the swapped file came out with the old one's date.
+            file.setLastModified(env.clock())
+            journal.setPart(opId, null)
+            kept?.let { journal.log(opId, Step(StepKind.TRASHED, path, it.trashPath, it.id)) }
+            journal.log(opId, Step(StepKind.COPIED, "", path))
+            journal.finish(opId, OpState.DONE)
+            env.onChanged(listOf(path))
+            Outcome(opId, OpState.DONE, 1, emptyList(), emptyList(), 0, listOf(path))
+        } catch (e: IOException) {
+            part.delete()
+            kept?.let { k -> runCatching { env.trash.deleteForever(k.id) } }
+            journal.finish(opId, OpState.FAILED)
+            Outcome(opId, OpState.FAILED, 0, emptyList(), listOf(Issue(path, e.message ?: "couldn't save")), 0, emptyList())
+        }
+    }
+
     /** Protected items that need the user's OK before trashing (mode WARN). */
     /** Items the protection rules won't let go at all (Block mode). */
     fun blocked(paths: List<String>): List<Issue> {
@@ -909,7 +947,8 @@ class Engine(private val env: Env) {
             }
         }
         journal.setPart(op.id, null)
-        journal.finish(op.id, OpState.INTERRUPTED)
+        // A save cut short left the old file in place: nothing to resume or roll back.
+        journal.finish(op.id, if (op.kind == OpKind.EDIT) OpState.FAILED else OpState.INTERRUPTED)
     }
 
     /**

@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -91,7 +93,14 @@ private class Doc(
     val sep: Char?,
     /** Column widths in characters, for the table. */
     val widths: List<Int>,
-)
+) {
+    /** The ways to look at it, the usual one first. */
+    val modes: List<ViewMode> = when {
+        markdown != null -> listOf(ViewMode.RENDERED, ViewMode.SOURCE)
+        sep != null -> listOf(ViewMode.TABLE, ViewMode.SOURCE)
+        else -> listOf(ViewMode.TEXT)
+    }
+}
 
 private const val MD_MAX = 1L shl 20
 private const val TAB = "    "
@@ -134,49 +143,64 @@ private fun load(path: String): Doc? {
 @Composable
 fun TextViewer(vm: ExploreViewModel) {
     val viewing = vm.viewing.collectAsState().value ?: return
+    val editing by vm.editing.collectAsState()
+    val version by vm.textVersion.collectAsState()
     val context = LocalContext.current
     val path = viewing.path
     val name = path.substringAfterLast('/')
-    var doc by remember(path) { mutableStateOf<Doc?>(null) }
-    var failed by remember(path) { mutableStateOf(false) }
-    LaunchedEffect(path) {
+    var doc by remember(path, version) { mutableStateOf<Doc?>(null) }
+    var failed by remember(path, version) { mutableStateOf(false) }
+    var mode by remember(path) { mutableStateOf<ViewMode?>(null) }
+    // Hoisted so EDIT, in the title, can open the editor at the line on screen.
+    val list = remember(path, version) { LazyListState(vm.textLine) }
+    LaunchedEffect(path, version) {
         val d = withContext(Dispatchers.IO) { runCatching { load(path) }.getOrNull() }
         if (d == null) failed = true else doc = d
     }
-    DisposableEffect(path) { onDispose { doc?.index?.close() } }
+    val d = doc
+    DisposableEffect(d) { onDispose { d?.index?.close() } }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenTitle(name, { vm.closeText() }) {
-            TeLabel("open with…", Modifier.quietClickable { if (!Opener.open(context, path)) vm.notify("no app opens this kind of file") }.padding(12.dp), color = TeColors.Dim)
+        val e = editing
+        ScreenTitle(name, { vm.back() }) {
+            when {
+                e != null -> {
+                    @Suppress("UNUSED_EXPRESSION") e.version.intValue // the key lights up at the first change
+                    val changed = e.buffer.changed
+                    Chip(if (e.saving.value) "saving…" else if (changed) "save" else "done", changed, if (changed) TeColors.Clear else TeColors.White) { vm.saveEdit() }
+                }
+                d != null -> Chip("edit", false, TeColors.Signal) {
+                    val shown = mode ?: d.modes.first()
+                    val line = if (shown == ViewMode.RENDERED) 0 else list.firstVisibleItemIndex + if (shown == ViewMode.TABLE && d.index.lines > 1) 1 else 0
+                    vm.startEdit(line, source = shown == ViewMode.SOURCE)
+                }
+            }
         }
-        val d = doc
+        val openWith = { if (!Opener.open(context, path)) vm.notify("no app opens this kind of file") }
         when {
+            e != null -> TextEditor(e)
             failed -> Column(Modifier.padding(vertical = 24.dp)) {
                 TeLabel("can't show this file here", color = TeColors.Signal)
                 Spacer(Modifier.height(4.dp))
                 TeLabel(if (File(path).length() > TextIndex.MAX_SIZE) "it's over 2 GB" else "it couldn't be read", color = TeColors.Dim)
+                Spacer(Modifier.height(16.dp))
+                Row { Chip("open with…", false, TeColors.White, openWith) }
             }
             d == null -> TeLabel("reading…", Modifier.padding(vertical = 24.dp), color = TeColors.Dim)
-            else -> DocView(d)
+            else -> DocView(d, list, mode ?: d.modes.first(), { mode = it }, openWith)
         }
     }
 }
 
 @Composable
-private fun DocView(d: Doc) {
-    val modes = buildList {
-        if (d.markdown != null) { add(ViewMode.RENDERED); add(ViewMode.SOURCE) }
-        else if (d.sep != null) { add(ViewMode.TABLE); add(ViewMode.SOURCE) }
-        else add(ViewMode.TEXT)
-    }
-    var mode by remember(d) { mutableStateOf(modes.first()) }
+private fun DocView(d: Doc, list: LazyListState, mode: ViewMode, onMode: (ViewMode) -> Unit, onOpenWith: () -> Unit) {
+    val modes = d.modes
     // Prose wraps; code, logs and tables keep their lines and scroll sideways.
     var wrap by remember(d) { mutableStateOf(d.syntax == null && d.sep == null) }
     var finding by remember(d) { mutableStateOf(false) }
     var query by remember(d) { mutableStateOf("") }
     var hit by remember(d) { mutableIntStateOf(-1) }
     var note by remember(d) { mutableStateOf<String?>(null) }
-    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val lines = d.index.lines
     val table = mode == ViewMode.TABLE
@@ -205,9 +229,10 @@ private fun DocView(d: Doc) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (modes.size > 1) modes.forEach { m -> Chip(m.label, mode == m, TeColors.White) { mode = m } }
+        if (modes.size > 1) modes.forEach { m -> Chip(m.label, mode == m, TeColors.White) { onMode(m) } }
         if (mode == ViewMode.TEXT || mode == ViewMode.SOURCE) Chip("wrap", wrap, TeColors.White) { wrap = !wrap }
         if (mode != ViewMode.RENDERED) Chip("find", finding, TeColors.White) { finding = !finding; if (!finding) { hit = -1; note = null } }
+        Chip("open with…", false, TeColors.Dim, onOpenWith)
         Spacer(Modifier.width(6.dp))
         TeLabel("${"%,d".format(lines)} ${if (lines == 1) "line" else "lines"} · ${Format.size(d.index.size)}", color = TeColors.Faint)
     }
@@ -255,7 +280,7 @@ private fun DocView(d: Doc) {
 
 /** Shared sideways scroll for rows that don't wrap: the line numbers stay put. */
 @Composable
-private fun rememberSideways(maxPx: Float): Pair<androidx.compose.runtime.MutableFloatState, Modifier> {
+internal fun rememberSideways(maxPx: Float): Pair<androidx.compose.runtime.MutableFloatState, Modifier> {
     val x = remember { mutableFloatStateOf(0f) }
     val max = maxPx.coerceAtLeast(0f)
     if (x.floatValue > max) x.floatValue = max
@@ -268,7 +293,7 @@ private fun rememberSideways(maxPx: Float): Pair<androidx.compose.runtime.Mutabl
 }
 
 @Composable
-private fun LinesView(d: Doc, list: androidx.compose.foundation.lazy.LazyListState, wrap: Boolean, query: String?, hit: Int) {
+private fun LinesView(d: Doc, list: LazyListState, wrap: Boolean, query: String?, hit: Int) {
     val style = TeType.body.copy(fontSize = 12.sp, lineHeight = 17.sp)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -337,7 +362,7 @@ private fun styled(text: String, syntax: Syntax?, query: String?): AnnotatedStri
 
 /** CSV/TSV as a table: the first row stays on top, the row numbers on the left. */
 @Composable
-private fun TableView(d: Doc, list: androidx.compose.foundation.lazy.LazyListState, hit: Int) {
+private fun TableView(d: Doc, list: LazyListState, hit: Int) {
     val style = TeType.body.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -365,8 +390,9 @@ private fun TableView(d: Doc, list: androidx.compose.foundation.lazy.LazyListSta
     }
 }
 
+/** [onCell] makes the cells keys to write in, up to [columns] of them; [selected] is the lit one. */
 @Composable
-private fun TableRow(
+internal fun TableRow(
     cells: List<String>,
     widths: List<androidx.compose.ui.unit.Dp>,
     gutter: androidx.compose.ui.unit.Dp,
@@ -376,19 +402,28 @@ private fun TableRow(
     numberColor: Color,
     background: Color,
     header: Boolean = false,
+    columns: Int = 0,
+    selected: Int = -1,
+    onCell: ((Int) -> Unit)? = null,
 ) {
-    Row(Modifier.fillMaxWidth().height(28.dp).background(background), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(if (onCell == null) 28.dp else 36.dp).background(background), verticalAlignment = Alignment.CenterVertically) {
         Text(number, style = style, color = numberColor, textAlign = TextAlign.End, modifier = Modifier.width(gutter).padding(end = 10.dp))
         Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
             Row(
                 Modifier.fillMaxHeight().wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(-x().roundToInt(), 0) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                cells.forEachIndexed { c, cell ->
+                for (c in 0 until maxOf(cells.size, columns)) {
+                    val cell = cells.getOrElse(c) { "" }
                     val w = widths.getOrElse(c) { 80.dp }
                     val number = !header && cell.isNotBlank() && cell.trim().toDoubleOrNull() != null
+                    val key = if (onCell == null) Modifier else Modifier
+                        .fillMaxHeight()
+                        .then(if (c == selected) Modifier.border(1.dp, TeColors.Signal) else Modifier)
+                        .quietClickable { onCell(c) }
+                        .wrapContentHeight(Alignment.CenterVertically)
                     Text(
-                        cell,
+                        cell.replace("\n", " ⏎ "),
                         style = style,
                         color = when {
                             header -> TeColors.White
@@ -398,7 +433,7 @@ private fun TableRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = if (number) TextAlign.End else TextAlign.Start,
-                        modifier = Modifier.width(w).padding(horizontal = 8.dp),
+                        modifier = Modifier.width(w).then(key).padding(horizontal = 8.dp),
                     )
                     Spacer(Modifier.width(1.dp).fillMaxHeight().background(TeColors.Line))
                 }

@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        vm.keepDraft()
         container.onBackground()
     }
 

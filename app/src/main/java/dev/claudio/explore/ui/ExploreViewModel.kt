@@ -29,6 +29,8 @@ import dev.claudio.explore.ops.OpState
 import dev.claudio.explore.ops.Outcome
 import dev.claudio.explore.ops.Preflight
 import dev.claudio.explore.ops.Tree
+import dev.claudio.explore.text.Drafts
+import dev.claudio.explore.text.TextFile
 import dev.claudio.explore.vault.VaultEntry
 import dev.claudio.explore.vault.WrongPassword
 import java.io.File
@@ -249,16 +251,133 @@ class ExploreViewModel(val c: Container) : ViewModel() {
     fun openFile(context: android.content.Context, path: String): Boolean {
         val ext = dev.claudio.explore.domain.Names.extension(path.substringAfterLast('/'))
         if (ext in dev.claudio.explore.domain.FileKind.WRITABLE) {
-            _viewing.value = Viewing(path, _screen.value)
-            _screen.value = Screen.TEXT
+            openText(path)
+            // Writing left behind when Android closed the app: back to it.
+            if (drafts.has(path)) startEdit(0)
             return true
         }
         return Opener.open(context, path)
     }
 
+    private fun openText(path: String) {
+        keepDraft()
+        _editing.value = null
+        textLine = 0
+        _viewing.value = Viewing(path, _screen.value)
+        _screen.value = Screen.TEXT
+    }
+
     fun closeText() {
+        _editing.value = null
         _screen.value = _viewing.value?.from ?: Screen.BROWSE
         _viewing.value = null
+    }
+
+    // ------------------------------------------------------------ writing in a text file
+
+    private val _editing = MutableStateFlow<Editing?>(null)
+    val editing = _editing.asStateFlow()
+    private val drafts = Drafts(File(c.app.noBackupFilesDir, "drafts"))
+
+    /** Goes up when the open file changed on disk: the viewer reads it again. */
+    private val _textVersion = MutableStateFlow(0)
+    val textVersion = _textVersion.asStateFlow()
+
+    /** The line the viewer opens at: where the writing was. */
+    var textLine = 0
+        private set
+
+    /** Opens the shown file for writing, with the caret at [line]; [source] skips a CSV's table. */
+    fun startEdit(line: Int, source: Boolean = false) {
+        val path = _viewing.value?.path ?: return
+        viewModelScope.launch {
+            val file = File(path)
+            if (file.length() > TextFile.MAX_SIZE) return@launch notify("over 1 MB: too big to write in here", true)
+            val (text, draft) = withContext(Dispatchers.IO) { runCatching { TextFile.read(file) }.getOrNull() to drafts.read(path) }
+            if (_viewing.value?.path != path) return@launch
+            if (text == null) return@launch notify("this isn't plain text: it can only be shown", true)
+            val e = Editing(path, text, source)
+            if (draft != null && draft.text != text.text) {
+                e.buffer.replace(0, e.buffer.length, draft.text)
+                e.sha = draft.sha
+                notify("your unsaved writing is back · undo returns to the saved file")
+            } else _notice.value = null // it would cover the bar where cells are written
+            e.caret = e.offsetOfLine(line)
+            _editing.value = e
+        }
+    }
+
+    /** Saves and goes back to the viewer; asks first if another app changed the file meanwhile. */
+    fun saveEdit() {
+        val e = _editing.value ?: return
+        if (e.saving.value) return
+        if (!e.buffer.changed) return endEdit()
+        e.saving.value = true
+        viewModelScope.launch {
+            val now = withContext(Dispatchers.IO) { runCatching { TextFile.sha(File(e.path).readBytes()) }.getOrNull() }
+            if (now == e.sha) return@launch writeEdit(e)
+            e.saving.value = false
+            _prompt.value = Prompt.Confirm(
+                if (now == null) "the file is gone" else "the file changed meanwhile",
+                listOf(
+                    if (now == null) "It was moved or deleted while you were writing. Saving makes it again here."
+                    else "Something else wrote in it while you were writing. Saving puts your text in its place; the other version goes to the trash.",
+                ),
+                "save mine",
+                danger = now != null,
+                dismiss = "keep writing",
+            ) {
+                _prompt.value = null
+                e.saving.value = true
+                writeEdit(e)
+            }
+        }
+    }
+
+    private fun writeEdit(e: Editing) {
+        val out = e.file.encode(e.buffer.text)
+        val name = e.path.substringAfterLast('/')
+        val queued = c.operations.submit("save $name" + if (out.nowUtf8) " as utf-8" else "") { _, _ ->
+            save(e.path, out.bytes).also { r ->
+                if (r.state == OpState.DONE) drafts.drop(e.path)
+                viewModelScope.launch {
+                    e.saving.value = false
+                    if (r.state == OpState.DONE && _editing.value === e) endEdit()
+                }
+            }
+        }
+        if (!queued) e.saving.value = false
+    }
+
+    /** Leaves the editor for the viewer; asks what to do with unsaved writing. */
+    fun leaveEdit() {
+        val e = _editing.value ?: return
+        if (e.saving.value) return
+        if (!e.buffer.changed) return endEdit()
+        _prompt.value = Prompt.Choose("not saved yet", listOf("save", "discard", "keep writing")) { i ->
+            _prompt.value = null
+            when (i) {
+                0 -> saveEdit()
+                1 -> endEdit()
+            }
+        }
+    }
+
+    private fun endEdit() {
+        val e = _editing.value ?: return
+        viewModelScope.launch(Dispatchers.IO) { drafts.drop(e.path) }
+        textLine = (e.lineOfCaret() - 4).coerceAtLeast(0)
+        _editing.value = null
+        _textVersion.value++
+    }
+
+    /** The app is leaving the screen, and Android may close it: unsaved writing is put aside. */
+    fun keepDraft() {
+        val e = _editing.value ?: return
+        val text = if (e.buffer.changed) e.buffer.text else null
+        c.scope.launch(Dispatchers.IO) {
+            runCatching { if (text == null) drafts.drop(e.path) else drafts.write(e.path, e.sha, text) }
+        }
     }
 
     fun go(p: Place) {
@@ -284,7 +403,7 @@ class ExploreViewModel(val c: Container) : ViewModel() {
             macros.picking.value != null -> macros.cancelPick()
             _screen.value == Screen.MACRO -> macros.back()
             _screen.value == Screen.MANUAL -> _screen.value = if (macros.draft.value != null) Screen.MACRO else Screen.BROWSE
-            _screen.value == Screen.TEXT -> closeText()
+            _screen.value == Screen.TEXT -> if (_editing.value != null) leaveEdit() else closeText()
             _screen.value != Screen.BROWSE -> _screen.value = Screen.BROWSE
             search.active -> search.clear()
             _selection.value.isNotEmpty() || _selecting.value -> unselect()
@@ -570,7 +689,15 @@ class ExploreViewModel(val c: Container) : ViewModel() {
             if (ext !in kinds) return@Name ".$ext isn't a text file Explore reads: try txt, md, csv, json…"
             if (Tree.childNamed(File(dir), name) != null) return@Name "$name is already there"
             _prompt.value = null
-            c.operations.submit("new file $name") { _, _ -> newFile(dir, name) }
+            c.operations.submit("new file $name") { _, _ ->
+                newFile(dir, name).also { out ->
+                    // A new file is made to write in it.
+                    if (out.state == OpState.DONE) viewModelScope.launch {
+                        openText(out.destinations.single())
+                        startEdit(0, source = true)
+                    }
+                }
+            }
             null
         }
     }
@@ -733,6 +860,8 @@ class ExploreViewModel(val c: Container) : ViewModel() {
 
     private fun onResult(label: String, out: Outcome, message: String? = null) {
         refresh()
+        // An undo may have brought back the version before the one on screen.
+        if (_screen.value == Screen.TEXT && _editing.value == null) _textVersion.value++
         refreshVault()
         if (out.opId < 0) {
             // A macro: one notice for all of it, and undo puts the whole run back.

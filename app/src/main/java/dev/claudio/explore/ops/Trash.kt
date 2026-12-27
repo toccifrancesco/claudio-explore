@@ -81,6 +81,31 @@ class Trash(private val env: Env) {
         return record
     }
 
+    /** Puts a copy of file [path] in the trash, leaving the file alone: the version before an edit. */
+    fun keepCopy(path: String): TrashRecord {
+        val src = File(path)
+        val volume = env.volumes.of(path) ?: throw IOException("not on a known volume")
+        val root = dirOf(volume)
+        if (!root.isDirectory && !root.mkdirs()) throw IOException("can't create the trash folder")
+        File(root, ".nomedia").let { if (!it.exists()) it.createNewFile() }
+        val id = "${env.clock()}-${Random.nextInt(0, Int.MAX_VALUE).toString(36)}"
+        val holder = File(root, id)
+        if (!holder.mkdir()) throw IOException("can't create the trash folder")
+        val dst = File(holder, src.name)
+        try {
+            src.inputStream().use { input -> dst.outputStream().use { out -> input.copyTo(out); out.fd.sync() } }
+            if (dst.length() != src.length()) throw IOException("couldn't keep the old version")
+        } catch (e: IOException) {
+            dst.delete()
+            holder.delete()
+            throw e
+        }
+        dst.setLastModified(src.lastModified())
+        val record = TrashRecord(id, volume.id, path, dst.path, env.clock(), false, src.length())
+        env.trashIndex.add(record)
+        return record
+    }
+
     /**
      * Puts a trashed item back where it was. If that name is taken now, it comes back as
      * "name (1)" instead: nothing is ever overwritten. Returns the restored path.

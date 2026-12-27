@@ -1,7 +1,7 @@
 package dev.claudio.explore.ops
 
 /** What an operation was asked to do. */
-enum class OpKind { TRANSFER, TRASH, RENAME, NEW_FOLDER, RESTORE, UNDO }
+enum class OpKind { TRANSFER, TRASH, RENAME, NEW_FOLDER, RESTORE, UNDO, EDIT }
 
 enum class OpState { RUNNING, DONE, CANCELED, FAILED, INTERRUPTED, ROLLED_BACK }
 

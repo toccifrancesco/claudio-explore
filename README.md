@@ -77,6 +77,12 @@ size up to 2 GB: lines are read from disk only when shown, so a 16 MB log of
 CSV/TSV as a table with a sticky header, rendered markdown. **Open with…** hands
 the file to another app.
 
+**Editing.** Press **EDIT** to write in any of those files, up to 1 MB: text and code in
+a text field, CSV/TSV cell by cell in the table, with undo and redo. Saving writes a new
+file, checks it and swaps it in one step; the version before goes to the trash. Encoding
+and line breaks stay as they were, and unsaved writing is still there if Android closes
+the app.
+
 **Vault.** An encrypted folder behind a password (AES-256, streaming, with Tink).
 Files open in other apps by decrypting on the fly, never writing plaintext to disk.
 A forgotten password can't be recovered.
@@ -92,7 +98,7 @@ Requirements: JDK 17 or newer and the Android SDK (set `ANDROID_HOME`, or
 ```bash
 ./gradlew :app:assembleDebug         # debug build
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:testDebugUnitTest     # the engine, macro and viewer tests
+./gradlew :app:testDebugUnitTest     # the engine, macro, viewer and editor tests
 ```
 
 `./gradlew :app:assembleRelease` makes a minified release build, signed with the

@@ -617,4 +617,40 @@ class EngineTest {
     @Test fun `cancel exception type is not an IOException`() {
         assertFalse(java.io.IOException::class.java.isAssignableFrom(Canceled::class.java))
     }
+
+    @Test fun `saving keeps the old version in the trash, and undo brings it back`() {
+        val f = write(i("Documents/notes.txt"), 100)
+        val old = f.readBytes()
+        val out = engine.save(f.path, "new".toByteArray())
+        assertEquals(OpState.DONE, out.state)
+        assertEquals("new", f.readText())
+        assertEquals(now, f.lastModified())
+        assertArrayEquals(old, File(index.all().single().trashPath).readBytes())
+        assertEquals(listOf("notes.txt"), f.parentFile.list()!!.toList())
+        engine.undo(journal.op(out.opId)!!)
+        assertArrayEquals(old, f.readBytes())
+        assertEquals(1_600_000_000_000L, f.lastModified())
+        assertEquals(listOf("notes.txt"), f.parentFile.list()!!.toList())
+    }
+
+    @Test fun `a save killed midway leaves the old file whole`() {
+        val f = write(i("Documents/notes.txt"), 100)
+        val old = f.readBytes()
+        hooks = Hooks { p, _ -> if (p == Point.BEFORE_RENAME_PART) throw SimulatedCrash() }
+        try { engine.save(f.path, "new".toByteArray()); fail() } catch (_: SimulatedCrash) {}
+        hooks = Hooks.None
+        journal.unfinished().forEach { engine.recover(it) }
+        assertArrayEquals(old, f.readBytes())
+        assertEquals(listOf("notes.txt"), f.parentFile.list()!!.toList())
+        assertTrue(journal.unfinished().isEmpty())
+    }
+
+    @Test fun `a save that can't happen changes nothing`() {
+        val f = write(i("Documents/notes.txt"), 100)
+        val old = f.readBytes()
+        free = 1000
+        assertEquals(OpState.FAILED, engine.save(f.path, "new".toByteArray()).state)
+        assertArrayEquals(old, f.readBytes())
+        assertTrue(index.all().isEmpty())
+    }
 }
